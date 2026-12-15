@@ -103,10 +103,8 @@ function Base.iterate(self::BasisExpansion, state::Int)
     return self[nextstate, idx...], nextstate
 end
 
-Base.:*(A::BasisExpansion, x) = A.basis * (A.coefs * x)
-Base.:*(x, A::BasisExpansion) = x * (A.basis * A.coefs)
-Broadcast.broadcasted(::typeof(*), B, A::BasisExpansion) = B .* (A.basis * A.coefs)
-Broadcast.broadcasted(::typeof(*), A::BasisExpansion, B) = A.basis .* (A.coefs * B)
+Base.:*(A::BasisExpansion, x::Union{Number, AbstractArray}) = A.basis * (A.coefs * x)
+Base.:*(x::Union{Number, AbstractArray}, A::BasisExpansion) = x * (A.basis * A.coefs)
 
 
 function BasisExpansion(
