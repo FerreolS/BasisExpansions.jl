@@ -75,11 +75,39 @@ using BasisExpansions: get_coefficients, set_coefficients!, polynomial_represent
 
     complex_points = Float32[2, 3, 4]
     shifted_points = complex_points .- minimum(complex_points)
-    complex_polynomial = complex_polynomial_representation(
-        complex_points, 1; precond = nothing
-    )
+    complex_polynomial = complex_polynomial_representation(complex_points, 1)
     set_coefficients!(complex_polynomial, Float32[0, 1, 0, 0])
     @test complex_polynomial() ≈ complex.(shifted_points, zero.(shifted_points))
     set_coefficients!(complex_polynomial, Float32[0, 0, 0, 1])
     @test complex_polynomial() ≈ complex.(zero.(shifted_points), shifted_points)
+end
+
+@testset "BasisExpansion interface and errors" begin
+    basis = Float64[1 0; 1 1; 1 2]
+    coefs = [1.0, 2.0]
+    model = BasisExpansion(basis, coefs)
+    values = basis * coefs
+
+    @test ndims(model) == 1
+    @test length(model) == 3
+    @test size(model, 1) == 3
+    @test eltype(model) == Float64
+
+    @test model * 2 ≈ 2 .* values
+    @test 2 * model ≈ 2 .* values
+    @test model * [2.0 3.0] ≈ values * [2.0 3.0]
+    @test ones(2, 3) * model ≈ ones(2, 3) * values
+    @test model .* 2 ≈ 2 .* values
+    @test model .* model ≈ values .^ 2
+
+    @test_throws "unknown preconditioning" BasisExpansion(basis, coefs; precond = :bogus)
+
+    # all points identical: no shift, constant basis column equal to the point
+    @test polynomial_representation([2.0, 2.0, 2.0], 1)() ≈ [2.0, 2.0, 2.0]
+
+    for build in (polynomial_representation, complex_polynomial_representation)
+        @test_throws "degree must be positive" build([1.0, 2.0], 0)
+        @test_throws "less than or equal" build([1.0, 2.0], 3)
+        @test_throws "must be finite" build([1.0, Inf], 1)
+    end
 end

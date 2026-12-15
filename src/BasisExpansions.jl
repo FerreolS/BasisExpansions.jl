@@ -2,9 +2,9 @@
     BasisExpansions
 
 Represent values as linear combinations of basis vectors with trainable
-coefficients. [`BasisExpansion`](@ref) evaluates a basis matrix and its
-coefficients as an `AbstractArray`, with optional column-scaling or QR
-preconditioning.
+coefficients. [`BasisExpansion`](@ref) is an array-like view of
+`basis * coefs`, with optional column-scaling or QR preconditioning.
+Call `model()` to evaluate it as an ordinary array.
 
 Use [`get_coefficients`](@ref) and [`set_coefficients!`](@ref) to access or
 update coefficients in the original basis. [`polynomial_representation`](@ref)
@@ -51,9 +51,12 @@ root-mean-square norm, or to `:qr` to use a thin QR factorization of a dense
 copy of the basis. QR preconditioning requires full column rank. The default,
 `nothing`, leaves the basis unchanged.
 
-The resulting `BasisExpansion` behaves as an `AbstractArray` with the element
-type of `basis * coefs` and the row axis of `basis`. Inputs must have one-based
-indices, nonempty dimensions, and finite entries. Column scaling also requires
+The result is not an `AbstractArray`, but supports `size`, `axes`, `length`,
+`eltype`, indexing, iteration, broadcasting, and `*` with numbers and arrays.
+It has the element type of `basis * coefs` and the row axis of `basis`; call it
+with no arguments, `model()`, to get `basis * coefs` as an array. `coefs` is
+converted to a `Vector` of the floating-point precision of `basis`. Inputs must
+have one-based indices, nonempty dimensions, and finite entries. Column scaling also requires
 nonzero basis columns. Use [`get_coefficients`](@ref) to retrieve coefficients
 in the original basis after optimization.
 """
@@ -179,13 +182,14 @@ set_coefficients!(self::BasisExpansion{T, N, B, C, <:AbstractMatrix}, coefs) whe
     (self.coefs .= self.transform * coefs; self)
 
 """
-    polynomial_representation(evaluation_points, degree; precond = :qr)
+    polynomial_representation(evaluation_points, degree; precond = nothing)
 
 Construct a polynomial [`BasisExpansion`](@ref) evaluated at the values in
-`evaluation_points`, using powers from zero through `degree` of the points
-shifted by their minimum. The coefficient vector has `degree + 1` entries;
-its constant coefficient is initialized to the minimum evaluation point, and
-its linear coefficient is initialized to one when `degree >= 2`.
+`evaluation_points`, using powers from one through `degree` of the points
+shifted by `c`, the midpoint of their range. The constant basis column holds
+`c` itself rather than ones. The coefficient vector has `degree + 1` entries,
+initialized to `[1, 1, 0, …]`, so the initial expansion equals
+`evaluation_points`.
 
 `evaluation_points` must be nonempty and finite. `degree` must be positive
 and no greater than the number of evaluation points. `precond` selects the
@@ -223,27 +227,21 @@ function polynomial_representation(evaluation_points::AbstractVector{T}, degree:
 end
 
 """
-    complex_polynomial_representation(evaluation_points, degree; precond = :qr)
+    complex_polynomial_representation(evaluation_points, degree; precond = nothing)
 
 Construct a complex-valued polynomial [`BasisExpansion`](@ref) evaluated at
-the values in `evaluation_points`. The basis uses polynomial powers from zero
-through `degree` of the points normalized to [-1, 1], and the coefficients can
-be complex-valued. This normalization ensures the basis is well-conditioned
-regardless of the magnitude of evaluation points.
-
-Coefficients are initialized in the preconditioned coordinate system to be near
-unity order in magnitude, ensuring numerical stability during optimization and
-gradient-based learning.
-
-For fitting complex outputs at real evaluation points, this uses a real polynomial
-basis with complex coefficients, which provides `degree + 1` complex degrees of
-freedom (equivalent to `2*(degree + 1)` real degrees of freedom).
+the values in `evaluation_points`. With `p` the powers from zero through
+`degree` of the points shifted by their minimum `m`, the basis is `[p  im*p]`
+and the coefficients are real: the first `degree + 1` give the real part and
+the last `degree + 1` the imaginary part, `2*(degree + 1)` in all. The first
+four coefficients are initialized to `(m, m, 1, 1)` in the original basis, the
+others to zero.
 
 `evaluation_points` must be nonempty and finite. `degree` must be positive
 and no greater than the number of evaluation points. `precond` selects the
 preconditioning method used by [`BasisExpansion`](@ref).
 """
-function complex_polynomial_representation(evaluation_points::AbstractVector{T}, degree::Integer; precond = :qr) where {T <: AbstractFloat}
+function complex_polynomial_representation(evaluation_points::AbstractVector{T}, degree::Integer; precond = nothing) where {T <: AbstractFloat}
     degree > 0 || throw(ArgumentError("degree must be positive"))
     degree <= length(evaluation_points) || throw(ArgumentError("degree must be less than or equal to the number of evaluation points"))
     all(isfinite, evaluation_points) || throw(ArgumentError("evaluation points must be finite"))
