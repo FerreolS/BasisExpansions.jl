@@ -59,6 +59,24 @@ using BasisExpansions: get_coefficients, set_coefficients!, polynomial_represent
         end
     end
 
+    # custom preconditioners: unit steps of the trainable coefs are the transform's columns
+    for P in (Float32[2, 0.5, 4], Float32[2 1 0; 0 0.5 0; 1 0 4])
+        model = BasisExpansion(basis, copy(coefs); precond = P)
+        M = P isa AbstractVector ? Diagonal(P) : P
+        @test model() ≈ original()
+        @test model.coefs ≈ M * coefs
+        @test get_coefficients(model) ≈ coefs atol = 1.0f-6
+        model.coefs .+= Float32[0.2, -0.3, 0.4]
+        @test model() ≈ basis * get_coefficients(model) atol = 1.0f-5
+        @test set_coefficients!(model, coefs).coefs ≈ M * coefs
+        δ = only(Zygote.gradient(c -> sum(abs2, BasisExpansion(model.basis, c, model.transform)()), model.coefs))
+        @test δ ≈ (basis / M)' * (2 .* model())   # gradient in the new coordinates
+    end
+    @test_throws "one scale per coef" BasisExpansion(basis, coefs; precond = Float32[1, 2])
+    @test_throws "finite and nonzero" BasisExpansion(basis, coefs; precond = Float32[1, 0, 2])
+    @test_throws "square matrix" BasisExpansion(basis, coefs; precond = ones(Float32, 2, 3))
+    @test_throws "finite and invertible" BasisExpansion(basis, coefs; precond = ones(Float32, 3, 3))
+
     @test polynomial_representation(Float32[2, 3, 4], 1; precond = nothing)() == Float32[2.0, 3.0, 4.0]
     @test polynomial_representation(evaluation_points, 3)() ≈ evaluation_points
     @test_throws ArgumentError BasisExpansion(ones(Float32, 2, 3), coefs; precond = :qr)

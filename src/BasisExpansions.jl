@@ -51,6 +51,11 @@ root-mean-square norm, or to `:qr` to use a thin QR factorization of a dense
 copy of the basis. QR preconditioning requires full column rank. The default,
 `nothing`, leaves the basis unchanged.
 
+`precond` can also be a custom transform `P`, chosen so that unit steps of the trainable
+coefficients `P * coefs` have the effect you want (e.g. move the values by a set amount): a
+vector of nonzero coefficient scales, with `P .* coefs` trained on the basis `basis ./ P'`, or
+an invertible square matrix, with `P * coefs` trained on the basis `basis / P`.
+
 The result is not an `AbstractArray`, but supports `size`, `axes`, `length`,
 `eltype`, indexing, iteration, broadcasting, and `*` with numbers and arrays.
 It has the element type of `basis * coefs` and the row axis of `basis`; call it
@@ -118,12 +123,37 @@ function BasisExpansion(
     m, n = size(basis)
     m > 0 && n > 0 || throw(ArgumentError("basis must have nonempty dimensions"))
     n == length(coefs) || throw(DimensionMismatch("basis columns must match the number of coefs"))
-    precond in (:column_scaling, :qr, nothing) || throw(ArgumentError("unknown preconditioning precond: $precond"))
+    precond isa AbstractVecOrMat || precond in (:column_scaling, :qr, nothing) ||
+        throw(ArgumentError("unknown preconditioning precond: $precond"))
     T = get_precision(T1)
     coefs isa Vector{T} || (coefs = Vector{T}(coefs))
     all(isfinite, basis) && all(isfinite, coefs) || throw(ArgumentError("basis and coefs must be finite"))
 
+    precond isa AbstractVecOrMat && return precondition(precond, basis, coefs)
     return BasisExpansion(Val(precond), basis, coefs)
+end
+
+# Custom preconditioners: train `P .* coefs` on `basis ./ P'`, or `P * coefs` on `basis / P`.
+function precondition(P::AbstractVector, basis::AbstractMatrix, coefs::AbstractVector{T}) where {T <: AbstractFloat}
+    Base.require_one_based_indexing(P)
+    length(P) == length(coefs) || throw(DimensionMismatch("precond must have one scale per coef"))
+    all(s -> isfinite(s) && !iszero(s), P) || throw(ArgumentError("precond scales must be finite and nonzero"))
+    scales = Vector{T}(P)
+    return BasisExpansion(basis ./ reshape(scales, 1, :), scales .* coefs, scales)
+end
+
+function precondition(P::AbstractMatrix, basis::AbstractMatrix, coefs::AbstractVector{T}) where {T <: AbstractFloat}
+    Base.require_one_based_indexing(P)
+    n = length(coefs)
+    size(P) == (n, n) || throw(DimensionMismatch("precond must be a square matrix of the size of coefs"))
+    R = Matrix{T}(P)
+    F = lu(R; check = false)
+    all(isfinite, R) && issuccess(F) || throw(ArgumentError("precond must be finite and invertible"))
+    conditioned = Matrix(basis) / F
+    transformed = R * coefs
+    all(isfinite, conditioned) && all(isfinite, transformed) ||
+        throw(ArgumentError("preconditioned basis and coefs must be finite"))
+    return BasisExpansion(conditioned, transformed, R)
 end
 
 BasisExpansion(::Val{nothing}, basis::AbstractMatrix, coefs::AbstractVector{T}) where {T <: AbstractFloat} =
